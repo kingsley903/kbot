@@ -1,9 +1,11 @@
-The Gradle distribution is pinned to 8.9 in `gradle-wrapper.properties`.
+The Gradle distribution is pinned to 8.9 in `gradle-wrapper.properties`, and the
+wrapper JAR plus `gradlew` / `gradlew.bat` launchers are committed in this project.
+No Android Studio is required: with JDK 17+ and the Android SDK on the machine, build
+from VS Code's terminal (or the "Kbot: build debug APK" task in `.vscode/tasks.json`):
 
-This source bundle was assembled in an environment without Gradle installed, so the generated `gradle-wrapper.jar` and platform launcher scripts are not included. On a development machine with Gradle 8.9 installed, run:
-
-```bash
-gradle wrapper --gradle-version 8.9 --distribution-type bin
+```powershell
+.\gradlew.bat testDebugUnitTest assembleDebug
 ```
 
-This generates `gradlew`, `gradlew.bat`, and `gradle/wrapper/gradle-wrapper.jar`. Commit those generated wrapper files with the project, then use `./gradlew testDebugUnitTest` and `./gradlew assembleDebug`.
+`local.properties` (git-ignored) must point at your SDK, e.g. `sdk.dir=C:/Android/Sdk`,
+or set the `ANDROID_HOME` environment variable.

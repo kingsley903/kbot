@@ -1,0 +1,36 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Kbot: build debug APK",
+      "type": "shell",
+      "command": ".\\gradlew.bat assembleDebug --console=plain",
+      "options": { "cwd": "${workspaceFolder}" },
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": ["$msCompile"]
+    },
+    {
+      "label": "Kbot: unit tests",
+      "type": "shell",
+      "command": ".\\gradlew.bat testDebugUnitTest --console=plain",
+      "options": { "cwd": "${workspaceFolder}" },
+      "group": "test",
+      "problemMatcher": ["$msCompile"]
+    },
+    {
+      "label": "Kbot: lint",
+      "type": "shell",
+      "command": ".\\gradlew.bat lintDebug --console=plain",
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": ["$msCompile"]
+    },
+    {
+      "label": "Kbot: install APK on device/emulator",
+      "type": "shell",
+      "command": "& \"$env:ANDROID_HOME\\platform-tools\\adb.exe\" install -r app\\build\\outputs\\apk\\debug\\app-debug.apk",
+      "options": { "cwd": "${workspaceFolder}" },
+      "dependsOn": "Kbot: build debug APK",
+      "problemMatcher": []
+    }
+  ]
+}
