@@ -1,6 +1,7 @@
 package com.kbot.app.data
 
 import androidx.room.Entity
+import androidx.room.Embedded
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
@@ -123,3 +124,13 @@ data class ManualTakeoverEntity(
     val enabled: Boolean,
     val expiresAt: Long? = null
 )
+
+data class ConversationWithContact(
+    @Embedded val conversation: ConversationEntity,
+    @Embedded(prefix = "contact_") val contact: ContactEntity?
+) {
+    val isIgnored: Boolean get() = contact?.ignored == true
+    val replyMode: String get() = contact?.replyMode ?: "automatic"
+    val contactPlatform: String get() = contact?.platform ?: conversation.platform
+    val externalKey: String get() = contact?.externalKey ?: ""
+}

@@ -61,6 +61,7 @@ class KbotViewModel(application: Application) : AndroidViewModel(application) {
     private val automation = AutomationState(application)
     private val client = OpenAiCompatibleClient(secure)
     val conversations = dao.observeConversations()
+    val conversationsWithContacts = dao.observeConversationsWithContacts()
     val contacts = dao.observeContacts()
     val memories = dao.observeMemories()
     val approvals = dao.observeApprovals()
@@ -70,6 +71,7 @@ class KbotViewModel(application: Application) : AndroidViewModel(application) {
     val takeovers = dao.observeTakeovers()
     val ownerProfile = dao.observeOwnerProfile()
     val processingCount = dao.observeProcessingCount()
+    val automationRules = dao.observeAutomationRules()
     private val _baseUrl = MutableStateFlow(secure.baseUrl()); val baseUrl = _baseUrl.asStateFlow()
     private val _model = MutableStateFlow(secure.model()); val model = _model.asStateFlow()
     private val _apiKey = MutableStateFlow(secure.apiKey()); val apiKey = _apiKey.asStateFlow()
@@ -156,6 +158,15 @@ class KbotViewModel(application: Application) : AndroidViewModel(application) {
             _notice.value = if (enabled) "Manual takeover ON for ${conversation.displayName}." else "Manual takeover OFF for ${conversation.displayName}."
         }
     }
+    fun createAutomationRule(scopeType: String, scopeId: String, replyMode: String, enabled: Boolean) {
+        viewModelScope.launch {
+            dao.upsertAutomationRule(AutomationRuleEntity(UUID.randomUUID().toString(), scopeType, scopeId, replyMode, enabled))
+            _notice.value = "Automation rule created."
+        }
+    }
+    fun deleteAutomationRule(id: String) {
+        viewModelScope.launch { dao.deleteAutomationRule(id); _notice.value = "Rule deleted." }
+    }
     fun exportData() {
         viewModelScope.launch {
             runCatching {
@@ -224,14 +235,13 @@ private val Soft = Color(0xFFB8B8C2)
 }
 
 private enum class Page(val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector) {
-    Home("Home", Icons.Default.Home), Chats("Chats", Icons.AutoMirrored.Filled.Chat), Contacts("Contacts", Icons.Default.People), Circles("Circles", Icons.Default.Groups), Settings("Settings", Icons.Default.Settings),
-    Groups("Groups", Icons.Default.GroupWork), Memory("Memory", Icons.Default.Psychology), Approvals("Approvals", Icons.AutoMirrored.Filled.Rule)
+    Home("Home", Icons.Default.Home), Conversations("Conversations", Icons.AutoMirrored.Filled.Chat), Circles("Circles", Icons.Default.Groups), Settings("Settings", Icons.Default.Settings),
+    Groups("Groups", Icons.Default.GroupWork), Memory("Memory", Icons.Default.Psychology), Approvals("Approvals", Icons.AutoMirrored.Filled.Rule), Rules("Rules", Icons.Default.Build)
 }
 
 @Composable fun KbotApp(vm: KbotViewModel) {
     var page by remember { mutableStateOf(Page.Home) }
-    val conversations by vm.conversations.collectAsStateWithLifecycle(emptyList())
-    val contacts by vm.contacts.collectAsStateWithLifecycle(emptyList())
+    val conversationsWithContacts by vm.conversationsWithContacts.collectAsStateWithLifecycle(emptyList())
     val memories by vm.memories.collectAsStateWithLifecycle(emptyList())
     val approvals by vm.approvals.collectAsStateWithLifecycle(emptyList())
     val circles by vm.circles.collectAsStateWithLifecycle(emptyList())
@@ -240,12 +250,13 @@ private enum class Page(val label: String, val icon: androidx.compose.ui.graphic
     val takeovers by vm.takeovers.collectAsStateWithLifecycle(emptyList())
     val ownerProfile by vm.ownerProfile.collectAsStateWithLifecycle(null)
     val processingCount by vm.processingCount.collectAsStateWithLifecycle(0)
+    val automationRules by vm.automationRules.collectAsStateWithLifecycle(emptyList())
     val paused by vm.paused.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
     val notice by vm.notice.collectAsStateWithLifecycle()
     Scaffold(containerColor = Ink, bottomBar = {
         NavigationBar(containerColor = Color(0xFF111115)) {
-            listOf(Page.Home, Page.Chats, Page.Contacts, Page.Circles, Page.Settings).forEach { item ->
+            listOf(Page.Home, Page.Conversations, Page.Circles, Page.Settings).forEach { item ->
                 NavigationBarItem(selected = page == item, onClick = { page = item }, icon = { Icon(item.icon, null) }, label = { Text(item.label) }, colors = NavigationBarItemDefaults.colors(selectedIconColor = Red, selectedTextColor = Color.White, indicatorColor = Color(0xFF3B1717), unselectedIconColor = Soft, unselectedTextColor = Soft))
             }
         }
@@ -257,75 +268,146 @@ private enum class Page(val label: String, val icon: androidx.compose.ui.graphic
             }
             if (notice != null) { Surface(color = Color(0xFF3A2020), modifier = Modifier.fillMaxWidth().clickable { vm.dismissNotice() }.padding(horizontal = 16.dp), shape = RoundedCornerShape(12.dp)) { Text(notice!!, Modifier.padding(12.dp), color = Color.White) } }
             when (page) {
-                Page.Home -> HomePage(conversations.size, contacts.size, approvals.size, memories.size, paused, { vm.pause() }, { page = it })
-                Page.Chats -> ChatPage(conversations, takeovers, vm, busy)
-                Page.Contacts -> ContactsPage(contacts, vm)
-                Page.Circles -> CirclesPage(circles, circleMembers, contacts, vm)
+                Page.Home -> HomePage(conversationsWithContacts.size, approvals.size, memories.size, paused, { vm.pause() }, { page = it })
+                Page.Conversations -> ConversationsPage(conversationsWithContacts, takeovers, vm)
+                Page.Circles -> CirclesPage(circles, circleMembers, conversationsWithContacts.map { it.conversation.contactKey }.distinct().mapNotNull { key -> conversationsWithContacts.find { it.conversation.contactKey == key }?.contact }.filterNotNull(), vm)
                 Page.Settings -> SettingsPage(vm, ownerProfile, processingCount)
                 Page.Groups -> GroupsPage(groups, vm)
                 Page.Memory -> MemoryPage(memories, vm)
                 Page.Approvals -> ApprovalsPage(approvals, vm)
+                Page.Rules -> RulesPage(automationRules, vm)
             }
         }
     }
 }
 
-@Composable private fun HomePage(chats: Int, contacts: Int, approvals: Int, memories: Int, paused: Boolean, onPause: () -> Unit, navigate: (Page) -> Unit) {
+@Composable private fun HomePage(chats: Int, approvals: Int, memories: Int, paused: Boolean, onPause: () -> Unit, navigate: (Page) -> Unit) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { Text("Your command overview", color = Soft) }
-        item { Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { StatCard("CONVERSATIONS", chats.toString(), Modifier.weight(1f)); StatCard("CONTACTS", contacts.toString(), Modifier.weight(1f)) } }
-        item { Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { StatCard("APPROVALS", approvals.toString(), Modifier.weight(1f)); StatCard("MEMORIES", memories.toString(), Modifier.weight(1f)) } }
+        item { Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { StatCard("CONVERSATIONS", chats.toString(), Modifier.weight(1f)); StatCard("APPROVALS", approvals.toString(), Modifier.weight(1f)) } }
+        item { Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { StatCard("MEMORIES", memories.toString(), Modifier.weight(1f)); StatCard("RULES", "0", Modifier.weight(1f)) } }
         item { Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { Text("AUTOMATION CONTROL", color = Soft, style = MaterialTheme.typography.labelSmall); Text(if (paused) "Kbot is paused" else "Kbot is ready", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold); Text("Pause disables automated processing. No messages are sent from this dashboard.", color = Soft); Button(onClick = onPause, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Red)) { Text(if (paused) "Resume Kbot" else "Emergency pause") } } } }
         item { Text("WORKSPACES", color = Soft, style = MaterialTheme.typography.labelSmall) }
-        items(listOf(Page.Groups, Page.Memory, Page.Approvals)) { item -> Card(Modifier.fillMaxWidth().clickable { navigate(item) }, colors = CardDefaults.cardColors(containerColor = Panel)) { Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) { Icon(item.icon, null, tint = Red); Spacer(Modifier.width(12.dp)); Text(item.label, Modifier.weight(1f), fontWeight = FontWeight.SemiBold); Icon(Icons.Default.ChevronRight, null, tint = Soft) } } }
+        items(listOf(Page.Groups, Page.Memory, Page.Approvals, Page.Rules)) { item -> Card(Modifier.fillMaxWidth().clickable { navigate(item) }, colors = CardDefaults.cardColors(containerColor = Panel)) { Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) { Icon(item.icon, null, tint = Red); Spacer(Modifier.width(12.dp)); Text(item.label, Modifier.weight(1f), fontWeight = FontWeight.SemiBold); Icon(Icons.Default.ChevronRight, null, tint = Soft) } } }
         item { Text("Messaging integrations require explicit notification access. Availability of message content and reply actions varies by app and notification.", color = Soft, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 12.dp)) }
     }
 }
 
 @Composable private fun StatCard(label: String, value: String, modifier: Modifier) { Card(modifier, colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) { Column(Modifier.padding(14.dp)) { Text(label, color = Soft, style = MaterialTheme.typography.labelSmall); Text(value, color = Color.White, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold) } } }
 
-@Composable private fun ChatPage(conversations: List<ConversationEntity>, takeovers: List<ManualTakeoverEntity>, vm: KbotViewModel, busy: Boolean) {
-    var draft by remember { mutableStateOf("") }
-    val messages by vm.chat.collectAsStateWithLifecycle()
+@Composable private fun ConversationsPage(
+    conversations: List<ConversationWithContact>,
+    takeovers: List<ManualTakeoverEntity>,
+    vm: KbotViewModel
+) {
+    var searchQuery by remember { mutableStateOf("") }
+    var filterIgnored by remember { mutableStateOf(false) }
+    var filterTakeover by remember { mutableStateOf(false) }
+    var filterMode by remember { mutableStateOf<String?>(null) }
     val takeoverById = takeovers.associateBy { it.conversationId }
+    val filtered = conversations.filter { cwc ->
+        val c = cwc.conversation
+        val contact = cwc.contact
+        val matchesSearch = searchQuery.isBlank() ||
+            c.displayName.contains(searchQuery, ignoreCase = true) ||
+            c.platform.contains(searchQuery, ignoreCase = true)
+        val matchesIgnored = !filterIgnored || cwc.isIgnored
+        val matchesTakeover = !filterTakeover || (takeoverById[c.id]?.enabled == true)
+        val matchesMode = filterMode == null || cwc.replyMode == filterMode
+        matchesSearch && matchesIgnored && matchesTakeover && matchesMode
+    }
     Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Text("AI playground", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        Text("Test your configured model here. This is not connected to an external messaging account.", color = Soft, style = MaterialTheme.typography.bodySmall)
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(messages) { (speaker, body) -> Surface(color = if (speaker == "You") Color(0xFF3B1B1B) else Panel, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) { Text(speaker, color = Red, style = MaterialTheme.typography.labelSmall); Text(body, color = Color.White) } } }
-            if (messages.isEmpty()) item { Text("No test messages yet. Configure an AI provider in Settings and send a message.", color = Soft) }
-            item { Spacer(Modifier.height(8.dp)); Text("Captured conversations", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold); Text("Manual takeover stops Kbot replying in that conversation until you turn it off.", color = Soft, style = MaterialTheme.typography.bodySmall) }
-            if (conversations.isEmpty()) item { Text("No conversations captured yet.", color = Soft) }
-            items(conversations) { conversation ->
-                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(conversation.displayName, fontWeight = FontWeight.SemiBold)
-                        Text("${conversation.platform}${if (conversation.isGroup) " · group" else ""}", color = Soft, style = MaterialTheme.typography.labelSmall)
+        Text("Conversations", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text("Unified view: ignore, reply mode, and takeover per conversation. Contacts are created from notifications.", color = Soft, style = MaterialTheme.typography.bodySmall)
+        // Search + filter bar
+        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalAlignment = Alignment.Start) {
+            OutlinedTextField(
+                value = searchQuery, onValueChange = { searchQuery = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Search name or platform") },
+                singleLine = true,
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search", tint = Soft) }
+            )
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = filterIgnored, onClick = { filterIgnored = !filterIgnored }, label = { Text("Ignored", style = MaterialTheme.typography.labelSmall) })
+                FilterChip(selected = filterTakeover, onClick = { filterTakeover = !filterTakeover }, label = { Text("Takeover ON", style = MaterialTheme.typography.labelSmall) })
+                FilterChip(selected = filterMode != null, onClick = { filterMode = if (filterMode == "automatic") "ask_me_first" else if (filterMode == "ask_me_first") "mention_only" else if (filterMode == "mention_only") "ignore" else null }, label = { Text("Mode: ${filterMode?.let { modeLabel(it) } ?: "All"}", style = MaterialTheme.typography.labelSmall) })
+            }
+        }
+        if (filtered.isEmpty()) {
+            EmptyState(if (searchQuery.isNotBlank() || filterIgnored || filterTakeover || filterMode != null) "No conversations match the filters" else "No conversations captured yet")
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(filtered) { cwc ->
+                    val c = cwc.conversation
+                    val contact = cwc.contact
+                    val takeoverEnabled = takeoverById[c.id]?.enabled == true
+                    Card(colors = CardDefaults.cardColors(containerColor = if (takeoverEnabled) Color(0xFF3B1717) else Panel), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(c.displayName, fontWeight = FontWeight.Bold)
+                                    Text("${c.platform}${if (c.isGroup) " · group" else ""} · ${cwc.contactPlatform}", color = Soft, style = MaterialTheme.typography.labelSmall)
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(modeLabel(cwc.replyMode), color = Red, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                                        if (cwc.isIgnored) Text("IGNORED", color = Color(0xFFFF8A80), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                    }
+                                    if (takeoverEnabled) Text("MANUAL TAKEOVER ACTIVE", color = Color(0xFFFF8A80), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                TextButton(onClick = { vm.ignoreContact(contact!!, !cwc.isIgnored) }, contentPadding = PaddingValues(0.dp)) { Text(if (cwc.isIgnored) "Unignore" else "Ignore", style = MaterialTheme.typography.labelSmall, color = if (cwc.isIgnored) Color(0xFF7CE0A0) else Red) }
+                                TextButton(onClick = { vm.cycleContactMode(contact!!) }, contentPadding = PaddingValues(0.dp)) { Text("Cycle mode", style = MaterialTheme.typography.labelSmall, color = Red) }
+                                Spacer(Modifier.weight(1f))
+                                Switch(checked = takeoverEnabled, onCheckedChange = { vm.setTakeover(c, it) })
+                            }
+                        }
                     }
-                    Text("Takeover", color = Soft, style = MaterialTheme.typography.labelSmall)
-                    Switch(checked = takeoverById[conversation.id]?.enabled == true, onCheckedChange = { vm.setTakeover(conversation, it) })
                 }
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) { OutlinedTextField(draft, { draft = it }, Modifier.weight(1f), placeholder = { Text("Message Kbot…") }, maxLines = 3); Spacer(Modifier.width(8.dp)); IconButton(onClick = { vm.sendTestMessage(draft); draft = "" }, enabled = draft.isNotBlank() && !busy) { Icon(Icons.AutoMirrored.Filled.Send, "Send", tint = Red) } }
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Red)
     }
 }
 
-@Composable private fun ContactsPage(contacts: List<ContactEntity>, vm: KbotViewModel) {
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Text("Contacts", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        Text("Contacts are created from supported incoming notifications. Tap the mode to cycle it; the switch ignores the contact.", color = Soft)
-        if (contacts.isEmpty()) EmptyState("No contacts captured yet")
-        else LazyColumn {
-            items(contacts) { contact ->
-                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(contact.displayName)
-                        Text(contact.platform, color = Soft, style = MaterialTheme.typography.labelSmall)
-                        TextButton(onClick = { vm.cycleContactMode(contact) }, contentPadding = PaddingValues(0.dp)) { Text("Mode: ${modeLabel(contact.replyMode)}", color = Red, style = MaterialTheme.typography.labelSmall) }
+@Composable private fun RulesPage(rules: List<AutomationRuleEntity>, vm: KbotViewModel) {
+    var scopeType by remember { mutableStateOf("contact") }
+    var scopeId by remember { mutableStateOf("") }
+    var replyMode by remember { mutableStateOf("automatic") }
+    var enabled by remember { mutableStateOf(true) }
+    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Automation Rules", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text("Create rules that override contact/circle/group defaults. Scope types: contact, circle, group, platform. Rules are evaluated in priority order.", color = Soft, style = MaterialTheme.typography.bodySmall)
+        OutlinedTextField(scopeId, { scopeId = it }, Modifier.fillMaxWidth(), label = { Text("Scope ID (contactKey, circleId, groupId, or platform name)") }, singleLine = true)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            FilterChip(selected = scopeType == "contact", onClick = { scopeType = "contact" }, label = { Text("Contact", style = MaterialTheme.typography.labelSmall) })
+            FilterChip(selected = scopeType == "circle", onClick = { scopeType = "circle" }, label = { Text("Circle", style = MaterialTheme.typography.labelSmall) })
+            FilterChip(selected = scopeType == "group", onClick = { scopeType = "group" }, label = { Text("Group", style = MaterialTheme.typography.labelSmall) })
+            FilterChip(selected = scopeType == "platform", onClick = { scopeType = "platform" }, label = { Text("Platform", style = MaterialTheme.typography.labelSmall) })
+        }
+        ModePicker(replyMode) { replyMode = it }
+        Row(Modifier.fillMaxWidth()) {
+            Switch(checked = enabled, onCheckedChange = { enabled = it })
+            Text("Enabled", color = Soft, style = MaterialTheme.typography.labelSmall)
+        }
+        Button(onClick = {
+            if (scopeId.isNotBlank()) {
+                vm.createAutomationRule(scopeType, scopeId, replyMode, enabled)
+                scopeId = ""
+            }
+        }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Red)) { Text("Create rule") }
+        if (rules.isEmpty()) EmptyState("No automation rules yet")
+        else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(rules) { rule ->
+                Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(14.dp)) {
+                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("${rule.scopeType}: ${rule.scopeId}", fontWeight = FontWeight.Bold)
+                            Text("Mode: ${modeLabel(rule.replyMode)} · ${if (rule.enabled) "ON" else "OFF"}", color = Soft, style = MaterialTheme.typography.labelSmall)
+                        }
+                        IconButton(onClick = { vm.deleteAutomationRule(rule.id) }) { Icon(Icons.Default.Delete, "Delete rule", tint = Red) }
                     }
-                    Switch(checked = contact.ignored, onCheckedChange = { vm.ignoreContact(contact, it) })
                 }
             }
         }
@@ -516,6 +598,124 @@ private enum class Page(val label: String, val icon: androidx.compose.ui.graphic
         }
         item { OutlinedButton(onClick = { vm.exportData() }, modifier = Modifier.fillMaxWidth()) { Text("Export local data") } }
         item { OutlinedButton(onClick = { confirmClear = true }, modifier = Modifier.fillMaxWidth()) { Text("Delete all local data…", color = Red) } }
+    }
+}
+
+@Composable private fun ConversationDetailSheet(
+    cwc: ConversationWithContact,
+    takeovers: List<ManualTakeoverEntity>,
+    circles: List<CircleEntity>,
+    circleMembers: List<CircleMemberEntity>,
+    groups: List<GroupChatEntity>,
+    messages: List<MessageEntity>,
+    vm: KbotViewModel,
+    onDismiss: () -> Unit
+) {
+    val c = cwc.conversation
+    val contact = cwc.contact
+    val takeover = takeovers.firstOrNull { it.conversationId == c.id }
+    val takeoverEnabled = takeover?.enabled == true
+    val circle = if (contact != null) circleMembers.firstOrNull { it.contactId == contact.id }?.let { cm -> circles.firstOrNull { it.id == cm.circleId } } else null
+    val group = groups.firstOrNull { it.platform == c.platform && it.displayName == c.displayName && c.isGroup }
+    val memberIdsByCircle = circleMembers.groupBy({ it.circleId }, { it.contactId })
+    var testMessage by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var testResult by remember { mutableStateOf<String?>(null) }
+    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(c.displayName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text("${c.platform}${if (c.isGroup) " · group" else ""}", color = Soft, style = MaterialTheme.typography.bodySmall)
+            }
+            IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, "Close", tint = Soft) }
+        }
+        HorizontalDivider()
+        // Quick actions row
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = { vm.ignoreContact(contact!!, !cwc.isIgnored) }, contentPadding = PaddingValues(0.dp)) {
+                Text(if (cwc.isIgnored) "Unignore" else "Ignore", color = if (cwc.isIgnored) Color(0xFF7CE0A0) else Red, style = MaterialTheme.typography.labelSmall)
+            }
+            TextButton(onClick = { vm.cycleContactMode(contact!!) }, contentPadding = PaddingValues(0.dp)) {
+                Text("Mode: ${modeLabel(cwc.replyMode)}", color = Red, style = MaterialTheme.typography.labelSmall)
+            }
+            Spacer(Modifier.weight(1f))
+            Switch(checked = takeoverEnabled, onCheckedChange = { vm.setTakeover(c, it) })
+            Text("Takeover", color = Soft, style = MaterialTheme.typography.labelSmall)
+        }
+        // Circle / Group membership
+        if (circle != null) {
+            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF1A2B1A)), shape = RoundedCornerShape(12.dp)) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row { Icon(Icons.Default.Groups, "Circle", tint = Color(0xFF7CE0A0)); Spacer(Modifier.width(8.dp)); Text("Circle: ${circle.name}", color = Color(0xFF7CE0A0), fontWeight = FontWeight.Bold) }
+                    Text("Mode: ${modeLabel(circle.replyMode)}", color = Soft, style = MaterialTheme.typography.labelSmall)
+                    if (circle.instructions.isNotBlank()) Text(circle.instructions, color = Soft, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        if (group != null) {
+            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF1A1A2B)), shape = RoundedCornerShape(12.dp)) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row { Icon(Icons.Default.GroupWork, "Group", tint = Color(0xFF7CA0FF)); Spacer(Modifier.width(8.dp)); Text("Group: ${group.displayName}", color = Color(0xFF7CA0FF), fontWeight = FontWeight.Bold) }
+                    Text("Mode: ${modeLabel(group.replyMode)} · ${if (group.enabled) "Enabled" else "Disabled"}", color = Soft, style = MaterialTheme.typography.labelSmall)
+                    if (group.instructions.isNotBlank()) Text(group.instructions, color = Soft, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        // Message history
+        HorizontalDivider()
+        Text("Message history (latest 20)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        if (messages.isEmpty()) {
+            Text("No messages yet", color = Soft)
+        } else {
+            LazyColumn(Modifier.height(200.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(messages.reversed().take(20)) { msg ->
+                    Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = if (msg.direction == "outgoing") Arrangement.End else Arrangement.Start) {
+                        Surface(
+                            color = if (msg.direction == "outgoing") Color(0xFF3B1B1B) else Panel,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(0.7f)
+                        ) {
+                            Column(Modifier.padding(10.dp)) {
+                                Text(msg.body, color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                                Text("${msg.direction} · ${java.text.SimpleDateFormat("MM/dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(msg.createdAt))}", color = Soft, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Test reply
+        HorizontalDivider()
+        Text("Test reply (fires pipeline)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text("Sends a fake incoming message through the full policy → AI → approval pipeline (no actual send).", color = Soft, style = MaterialTheme.typography.bodySmall)
+        OutlinedTextField(
+            value = testMessage, onValueChange = { testMessage = it },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("Test message text") },
+            singleLine = false,
+            maxLines = 3
+        )
+        Row(Modifier.fillMaxWidth()) {
+            Button(
+                onClick = {
+                    if (testMessage.isNotBlank() && !busy) {
+                        busy = true
+                        testResult = null
+                        vm.testPipelineReply(c, contact, testMessage) {
+                            testResult = it
+                            busy = false
+                        }
+                    }
+                },
+                enabled = testMessage.isNotBlank() && !busy,
+                modifier = Modifier.weight(1f),
+                colors = ButtonDefaults.buttonColors(containerColor = Red)
+            ) { Text(if (busy) "Running…" else "Run test") }
+            if (testResult != null) {
+                Spacer(Modifier.width(8.dp))
+                Text(testResult!!, color = if (testResult!!.startsWith("Error")) Red else Color(0xFF7CE0A0), style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
+            }
+        }
     }
 }
 

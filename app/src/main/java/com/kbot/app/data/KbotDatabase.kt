@@ -59,6 +59,20 @@ import kotlinx.coroutines.flow.Flow
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertProcessingRecord(item: MessageProcessingRecordEntity)
     @Query("SELECT * FROM message_processing_records ORDER BY createdAt DESC LIMIT 50") fun observeProcessingRecords(): Flow<List<MessageProcessingRecordEntity>>
     @Query("SELECT COUNT(*) FROM message_processing_records") fun observeProcessingCount(): Flow<Int>
+    @Query("SELECT * FROM automation_rules ORDER BY scopeType, scopeId") fun observeAutomationRules(): Flow<List<AutomationRuleEntity>>
+    @Query("SELECT * FROM automation_rules ORDER BY scopeType, scopeId") suspend fun getAutomationRulesList(): List<AutomationRuleEntity>
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsertAutomationRule(item: AutomationRuleEntity)
+    @Query("DELETE FROM automation_rules WHERE id = :id") suspend fun deleteAutomationRule(id: String)
+    @Query(
+        "SELECT c.*, co.ignored as contact_ignored, co.replyMode as contact_replyMode, co.platform as contact_platform, co.externalKey as contact_externalKey, co.displayName as contact_displayName, co.id as contact_id " +
+        "FROM conversations c LEFT JOIN contacts co ON c.contactKey = co.id " +
+        "ORDER BY c.updatedAt DESC"
+    ) fun observeConversationsWithContacts(): Flow<List<ConversationWithContact>>
+    @Query(
+        "SELECT c.*, co.ignored as contact_ignored, co.replyMode as contact_replyMode, co.platform as contact_platform, co.externalKey as contact_externalKey, co.displayName as contact_displayName, co.id as contact_id " +
+        "FROM conversations c LEFT JOIN contacts co ON c.contactKey = co.id " +
+        "ORDER BY c.updatedAt DESC"
+    ) suspend fun getConversationsWithContactsList(): List<ConversationWithContact>
     @Query("DELETE FROM conversations") suspend fun deleteAllConversations()
     @Query("DELETE FROM messages") suspend fun deleteAllMessages()
     @Query("DELETE FROM contacts") suspend fun deleteAllContacts()
