@@ -11,7 +11,7 @@ import retrofit2.http.POST
 import java.util.concurrent.TimeUnit
 
 data class ChatMessage(val role: String, val content: String)
-data class ChatRequest(val model: String, val messages: List<ChatMessage>, val temperature: Double = 0.7, @SerializedName("max_tokens") val maxTokens: Int = 700)
+data class ChatRequest(val model: String, val messages: List<ChatMessage>, val temperature: Double = 0.7, @SerializedName("max_tokens") val maxTokens: Int = 4096)
 data class ChatResponse(val choices: List<Choice>? = emptyList()) { data class Choice(val message: ChatMessage? = null) }
 data class ModelsResponse(val data: List<ModelInfo>? = emptyList()) { data class ModelInfo(val id: String = "") }
 interface ChatApi {

@@ -10,5 +10,6 @@ object PromptBuilder {
         Owner profile (use only when relevant): $ownerProfile
         Contact instructions: $contactInstructions
         Relevant memory (use only when relevant): ${memories.joinToString(" | ")}
+        Conversation rules: Only respond to the user's direct messages. Do not reply to your own previous messages. Maintain the conversation flow naturally - if the user says something new, respond to that. If the user asks a follow-up question, answer it. Never generate a response that seems to be continuing your own previous message as if it were from the user.
     """.trimIndent()
 }

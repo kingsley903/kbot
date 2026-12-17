@@ -211,7 +211,7 @@ class KbotViewModel(application: Application) : AndroidViewModel(application) {
                     listOf(p.occupation, p.businessDescription, p.servicesAndPrices, p.availability, p.preferredLanguage, p.preferredTone, p.instructions, p.boundaries)
                         .filter { it.isNotBlank() }.joinToString("\n")
                 }.orEmpty()
-                val history = _chat.value.dropLast(1).takeLast(12).map { ChatMessage(if (it.first == "Kbot") "assistant" else "user", it.second) } + ChatMessage("user", text)
+                val history = _chat.value.dropLast(1).takeLast(50).map { ChatMessage(if (it.first == "Kbot") "assistant" else "user", it.second) } + ChatMessage("user", text)
                 val prompt = PromptBuilder.build(ownerName, profileText, "", dao.getMemoriesList().take(20).map { it.content })
                 val reply = client.reply(prompt, history)
                 _chat.value = _chat.value + ("Kbot" to reply)
