@@ -171,8 +171,8 @@ class KbotNotificationListener : NotificationListenerService() {
         val rawHistory = dao.getRecentMessages(conversationId, 50).reversed().map {
             ChatMessage(if (it.direction == "outgoing") "assistant" else "user", it.body)
         }
-        // Skip Kbot's most recent outgoing message so AI doesn't reply to its own message
-        val history = if (rawHistory.isNotEmpty() && rawHistory[0].role == "assistant") rawHistory.drop(1) else rawHistory
+        // Skip Kbot's most recent outgoing message (last item after reverse) so AI doesn't reply to its own message
+        val history = if (rawHistory.isNotEmpty() && rawHistory.last().role == "assistant") rawHistory.dropLast(1) else rawHistory
         val system = PromptBuilder.build(ownerName, profileText, contactInstructions, dao.getMemoriesList().map { it.content })
         return runCatching { OpenAiCompatibleClient(provider).reply(system, history) }.getOrNull()
     }
