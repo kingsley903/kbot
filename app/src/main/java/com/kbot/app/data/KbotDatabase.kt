@@ -59,6 +59,7 @@ import kotlinx.coroutines.flow.Flow
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertProcessingRecord(item: MessageProcessingRecordEntity)
     @Query("SELECT * FROM message_processing_records ORDER BY createdAt DESC LIMIT 50") fun observeProcessingRecords(): Flow<List<MessageProcessingRecordEntity>>
     @Query("SELECT COUNT(*) FROM message_processing_records") fun observeProcessingCount(): Flow<Int>
+    @Query("DELETE FROM message_processing_records WHERE id NOT IN (SELECT id FROM message_processing_records ORDER BY createdAt DESC LIMIT 1000)") suspend fun cleanupProcessingRecords()
     @Query("SELECT * FROM automation_rules ORDER BY scopeType, scopeId") fun observeAutomationRules(): Flow<List<AutomationRuleEntity>>
     @Query("SELECT * FROM automation_rules ORDER BY scopeType, scopeId") suspend fun getAutomationRulesList(): List<AutomationRuleEntity>
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsertAutomationRule(item: AutomationRuleEntity)

@@ -71,6 +71,7 @@ class KbotViewModel(application: Application) : AndroidViewModel(application) {
     val takeovers = dao.observeTakeovers()
     val ownerProfile = dao.observeOwnerProfile()
     val processingCount = dao.observeProcessingCount()
+    val processingRecords = dao.observeProcessingRecords()
     val automationRules = dao.observeAutomationRules()
     private val _baseUrl = MutableStateFlow(secure.baseUrl()); val baseUrl = _baseUrl.asStateFlow()
     private val _model = MutableStateFlow(secure.model()); val model = _model.asStateFlow()
@@ -196,6 +197,9 @@ class KbotViewModel(application: Application) : AndroidViewModel(application) {
             _notice.value = "All local Kbot data and provider credentials were deleted from this device."
         }
     }
+    fun clearProcessingRecords() {
+        viewModelScope.launch { dao.deleteAllProcessingRecords(); _notice.value = "Processing logs cleared." }
+    }
     fun sendTestMessage(text: String) {
         if (text.isBlank() || _busy.value) return
         _chat.value = _chat.value + ("You" to text)
@@ -236,7 +240,7 @@ private val Soft = Color(0xFFB8B8C2)
 
 private enum class Page(val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector) {
     Home("Home", Icons.Default.Home), Conversations("Conversations", Icons.AutoMirrored.Filled.Chat), Circles("Circles", Icons.Default.Groups), Settings("Settings", Icons.Default.Settings),
-    Groups("Groups", Icons.Default.GroupWork), Memory("Memory", Icons.Default.Psychology), Approvals("Approvals", Icons.AutoMirrored.Filled.Rule), Rules("Rules", Icons.Default.Build)
+    Groups("Groups", Icons.Default.GroupWork), Memory("Memory", Icons.Default.Psychology), Approvals("Approvals", Icons.AutoMirrored.Filled.Rule), Rules("Rules", Icons.Default.Build), Logs("Logs", Icons.Default.History)
 }
 
 @Composable fun KbotApp(vm: KbotViewModel) {
@@ -250,13 +254,14 @@ private enum class Page(val label: String, val icon: androidx.compose.ui.graphic
     val takeovers by vm.takeovers.collectAsStateWithLifecycle(emptyList())
     val ownerProfile by vm.ownerProfile.collectAsStateWithLifecycle(null)
     val processingCount by vm.processingCount.collectAsStateWithLifecycle(0)
+    val processingRecords by vm.processingRecords.collectAsStateWithLifecycle(emptyList())
     val automationRules by vm.automationRules.collectAsStateWithLifecycle(emptyList())
     val paused by vm.paused.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
     val notice by vm.notice.collectAsStateWithLifecycle()
     Scaffold(containerColor = Ink, bottomBar = {
         NavigationBar(containerColor = Color(0xFF111115)) {
-            listOf(Page.Home, Page.Conversations, Page.Circles, Page.Settings).forEach { item ->
+            listOf(Page.Home, Page.Conversations, Page.Circles, Page.Settings, Page.Logs).forEach { item ->
                 NavigationBarItem(selected = page == item, onClick = { page = item }, icon = { Icon(item.icon, null) }, label = { Text(item.label) }, colors = NavigationBarItemDefaults.colors(selectedIconColor = Red, selectedTextColor = Color.White, indicatorColor = Color(0xFF3B1717), unselectedIconColor = Soft, unselectedTextColor = Soft))
             }
         }
@@ -271,11 +276,12 @@ private enum class Page(val label: String, val icon: androidx.compose.ui.graphic
                 Page.Home -> HomePage(conversationsWithContacts.size, approvals.size, memories.size, paused, { vm.pause() }, { page = it })
                 Page.Conversations -> ConversationsPage(conversationsWithContacts, takeovers, vm)
                 Page.Circles -> CirclesPage(circles, circleMembers, conversationsWithContacts.map { it.conversation.contactKey }.distinct().mapNotNull { key -> conversationsWithContacts.find { it.conversation.contactKey == key }?.contact }.filterNotNull(), vm)
-                Page.Settings -> SettingsPage(vm, ownerProfile, processingCount)
+                Page.Settings -> SettingsPage(vm, ownerProfile, processingCount, { page = it })
                 Page.Groups -> GroupsPage(groups, vm)
                 Page.Memory -> MemoryPage(memories, vm)
                 Page.Approvals -> ApprovalsPage(approvals, vm)
                 Page.Rules -> RulesPage(automationRules, vm)
+                Page.Logs -> ProcessingRecordsPage(processingRecords, vm)
             }
         }
     }
@@ -494,6 +500,35 @@ private enum class Page(val label: String, val icon: androidx.compose.ui.graphic
     }
 }
 
+@Composable private fun ProcessingRecordsPage(records: List<MessageProcessingRecordEntity>, vm: KbotViewModel) {
+    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Processing Logs", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text("AI provider errors, rate limits, and processing decisions.", color = Soft, style = MaterialTheme.typography.bodySmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { vm.clearProcessingRecords() }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF3A2020))) {
+                Text("Clear all logs", style = MaterialTheme.typography.labelSmall, color = Color(0xFFFFB4AB))
+            }
+            Spacer(Modifier.weight(1f))
+            Text("${records.size} records kept (auto-cleaned at 1000)", color = Color(0xFF6B6B7A), style = MaterialTheme.typography.bodySmall)
+        }
+        if (records.isEmpty()) EmptyState("No logs yet")
+        else LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(records) { record ->
+                val isError = record.decision !in listOf("sent", "generated")
+                Card(colors = CardDefaults.cardColors(containerColor = if (isError) Color(0xFF3A2020) else Panel), shape = RoundedCornerShape(14.dp)) {
+                    Row(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text(record.decision.toUpperCase(), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = if (isError) Color(0xFFFFB4AB) else Red)
+                            Text(record.detail, color = Soft, style = MaterialTheme.typography.bodySmall, maxLines = 3)
+                            Text(java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date(record.createdAt)), color = Color(0xFF6B6B7A), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable private fun MemoryPage(memories: List<MemoryEntity>, vm: KbotViewModel) {
     var draft by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().padding(16.dp)) { Text("Memory", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold); Text("Explicit owner-managed memory. Avoid passwords, OTPs and banking secrets.", color = Soft); Row(verticalAlignment = Alignment.CenterVertically) { OutlinedTextField(draft, { draft = it }, Modifier.weight(1f), placeholder = { Text("Add a useful fact…") }); IconButton(onClick = { vm.addMemory(draft); draft = "" }, enabled = draft.isNotBlank()) { Icon(Icons.Default.Add, null, tint = Red) } }; LazyColumn { items(memories) { item -> Card(Modifier.fillMaxWidth().padding(vertical = 5.dp), colors = CardDefaults.cardColors(containerColor = Panel)) { Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) { Text(item.content, Modifier.weight(1f)); IconButton(onClick = { vm.deleteMemory(item.id) }) { Icon(Icons.Default.Delete, null, tint = Red) } } } } } }
@@ -503,7 +538,7 @@ private enum class Page(val label: String, val icon: androidx.compose.ui.graphic
     Column(Modifier.fillMaxSize().padding(16.dp)) { Text("Approval center", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold); Text("Only review items that genuinely require owner approval.", color = Soft); if (items.isEmpty()) EmptyState("Nothing waiting for approval") else LazyColumn { items(items) { item -> Card(Modifier.fillMaxWidth().padding(vertical = 6.dp), colors = CardDefaults.cardColors(containerColor = Panel)) { Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { Text(item.reason, color = Red, style = MaterialTheme.typography.labelSmall); Text(item.incomingText); Text(item.suggestedReply, color = Soft); Row { TextButton(onClick = { vm.decideApproval(item, false) }) { Text("Reject") }; Spacer(Modifier.weight(1f)); Button(onClick = { vm.decideApproval(item, true) }, colors = ButtonDefaults.buttonColors(containerColor = Red)) { Text("Approve") } } } } } } }
 }
 
-@Composable private fun SettingsPage(vm: KbotViewModel, profile: OwnerProfileEntity?, processingCount: Int) {
+@Composable private fun SettingsPage(vm: KbotViewModel, profile: OwnerProfileEntity?, processingCount: Int, navigate: (Page) -> Unit) {
     val url by vm.baseUrl.collectAsStateWithLifecycle()
     val model by vm.model.collectAsStateWithLifecycle()
     val key by vm.apiKey.collectAsStateWithLifecycle()
@@ -590,6 +625,7 @@ private enum class Page(val label: String, val icon: androidx.compose.ui.graphic
             ) { Text("Save owner profile") }
         }
         item { HorizontalDivider(color = Color.DarkGray); Text("Messaging access", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold); Text("Enable Kbot under Android Settings → Special app access → Notification access. Kbot only reads supported notification data and available reply actions. Each platform may expose different capabilities.", color = Soft); Text("Processed notifications so far: $processingCount", color = Soft, style = MaterialTheme.typography.bodySmall) }
+        item { Button(onClick = { navigate(Page.Logs) }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1B1B20))) { Text("View processing logs (AI errors & rate limits)", style = MaterialTheme.typography.labelSmall) } }
         item { Text("Privacy notice: message content sent to an AI provider leaves the device and is handled under that provider's policies. Configure only a provider you trust.", color = Color(0xFFFFB4AB), style = MaterialTheme.typography.bodySmall) }
         item {
             HorizontalDivider(color = Color.DarkGray)

@@ -179,6 +179,7 @@ class KbotNotificationListener : NotificationListenerService() {
 
     private suspend fun record(dao: com.kbot.app.data.KbotDao, externalId: String, decision: String, detail: String) {
         dao.insertProcessingRecord(MessageProcessingRecordEntity(UUID.randomUUID().toString(), externalId, decision, detail))
+        dao.cleanupProcessingRecords()
     }
 
     private fun findReplyAction(notification: Notification): Notification.Action? =
